@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitoreo de puentes grúa</title>
+<link rel="stylesheet" href="estilos.css">
+</head>
+<body>
+<header>
+  <h1>Monitoreo de puentes grúa</h1>
+  <p id="origen">Datos simulados</p>
+</header>
+<main>
+  <section id="puentes" aria-label="Estado de los puentes grúa"></section>
+  <section class="panel">
+    <h2 id="titulo-grafico">Temperatura del motor</h2>
+    <svg id="grafico" viewBox="0 0 640 240" role="img" aria-labelledby="titulo-grafico"></svg>
+  </section>
+  <section class="panel">
+    <h2>Alertas recientes</h2>
+    <ul id="alertas"><li>Sin alertas</li></ul>
+  </section>
+</main>
+<footer>Demostración con datos simulados. No representa equipos reales.</footer>
+<script src="logica.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

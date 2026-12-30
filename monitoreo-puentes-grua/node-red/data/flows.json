@@ -1,0 +1,222 @@
+[
+  {
+    "id": "monitoreo",
+    "type": "tab",
+    "label": "Monitoreo de puentes grúa",
+    "disabled": false,
+    "info": "Datos simulados"
+  },
+  {
+    "id": "reloj",
+    "type": "inject",
+    "z": "monitoreo",
+    "name": "Cada 5 s",
+    "props": [
+      {
+        "p": "payload"
+      }
+    ],
+    "repeat": "5",
+    "crontab": "",
+    "once": true,
+    "onceDelay": 1,
+    "topic": "",
+    "payload": "",
+    "payloadType": "date",
+    "x": 120,
+    "y": 120,
+    "wires": [
+      [
+        "simular"
+      ]
+    ]
+  },
+  {
+    "id": "simular",
+    "type": "function",
+    "z": "monitoreo",
+    "name": "Simular y evaluar",
+    "func": "// Lógica compartida por la página web y el flujo de Node-RED.\n// Los límites son valores de demostración: en un equipo real salen de la ficha del motor.\nconst LIMITES = { tempAviso: 80, tempCritica: 95, horasMantencion: 250 };\nconst MINUTOS_POR_LECTURA = 1; // cada lectura simulada equivale a 1 minuto de operación\n\nfunction crearEstado(id) {\n  return {\n    id: id,\n    enMarcha: false,\n    temperatura: 35 + id,\n    corriente: 0,\n    cargaTon: 0,\n    izajes: 0,\n    horasUso: 180 + id * 11 // horas desde la última mantención\n  };\n}\n\n// Calcula la siguiente lectura a partir de la anterior.\nfunction simularLectura(previo, azar) {\n  azar = azar || Math.random;\n  const e = Object.assign({}, previo);\n  const cambia = azar() < (previo.enMarcha ? 0.08 : 0.25);\n  if (cambia) {\n    e.enMarcha = !previo.enMarcha;\n    if (e.enMarcha) {\n      e.izajes = previo.izajes + 1; // el contador solo aumenta\n      e.cargaTon = Math.round((2 + azar() * 18) * 10) / 10;\n    } else {\n      e.cargaTon = 0;\n    }\n  }\n  e.corriente = e.enMarcha ? Math.round((18 + e.cargaTon * 2.2 + azar() * 3) * 10) / 10 : 0;\n  // El motor se acerca de a poco a una temperatura que depende de la carga.\n  const objetivo = e.enMarcha ? 60 + e.cargaTon * 2.6 : 30;\n  const t = previo.temperatura + (objetivo - previo.temperatura) * 0.12 + (azar() - 0.5);\n  e.temperatura = Math.round(t * 10) / 10;\n  if (e.enMarcha) {\n    e.horasUso = Math.round((previo.horasUso + MINUTOS_POR_LECTURA / 60) * 1000) / 1000;\n  }\n  return e;\n}\n\n// Devuelve el nivel de alerta y si corresponde mantención por horas de uso.\nfunction evaluar(e) {\n  let nivel = \"normal\";\n  if (e.temperatura >= LIMITES.tempCritica) nivel = \"critica\";\n  else if (e.temperatura >= LIMITES.tempAviso) nivel = \"aviso\";\n  return { nivel: nivel, mantencion: e.horasUso >= LIMITES.horasMantencion };\n}\n\n\nlet puentes = flow.get(\"puentes\") || [1, 2, 3, 4, 5, 6].map(crearEstado);\npuentes = puentes.map((p) => simularLectura(p));\nflow.set(\"puentes\", puentes);\nmsg.payload = puentes.map((p) => Object.assign({}, p, evaluar(p)));\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 310,
+    "y": 120,
+    "wires": [
+      [
+        "lineas",
+        "alertar"
+      ]
+    ]
+  },
+  {
+    "id": "lineas",
+    "type": "function",
+    "z": "monitoreo",
+    "name": "Preparar para InfluxDB",
+    "func": "// Formato \"line protocol\" de InfluxDB: medición,etiquetas campos\nmsg.payload = msg.payload.map((p) =>\n  \"puente_grua,puente=\" + p.id + \",nivel=\" + p.nivel +\n  \" temperatura=\" + p.temperatura + \",corriente=\" + p.corriente + \",carga=\" + p.cargaTon +\n  \",izajes=\" + p.izajes + \"i,horas_uso=\" + p.horasUso +\n  \",en_marcha=\" + (p.enMarcha ? 1 : 0) + \"i,mantencion=\" + (p.mantencion ? 1 : 0) + \"i\"\n).join(\"\\n\");\nmsg.url = env.get(\"INFLUX_URL\") + \"/api/v2/write?org=\" + env.get(\"INFLUX_ORG\") + \"&bucket=\" + env.get(\"INFLUX_BUCKET\");\nmsg.headers = { Authorization: \"Token \" + env.get(\"INFLUX_TOKEN\"), \"Content-Type\": \"text/plain; charset=utf-8\" };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 550,
+    "y": 100,
+    "wires": [
+      [
+        "guardar"
+      ]
+    ]
+  },
+  {
+    "id": "guardar",
+    "type": "http request",
+    "z": "monitoreo",
+    "name": "Guardar en InfluxDB",
+    "method": "POST",
+    "ret": "txt",
+    "paytoqs": "ignore",
+    "url": "",
+    "tls": "",
+    "persist": false,
+    "proxy": "",
+    "insecureHTTPParser": false,
+    "authType": "",
+    "senderr": false,
+    "headers": [],
+    "x": 780,
+    "y": 100,
+    "wires": [
+      [
+        "revisar"
+      ]
+    ]
+  },
+  {
+    "id": "revisar",
+    "type": "switch",
+    "z": "monitoreo",
+    "name": "¿Falló?",
+    "property": "statusCode",
+    "propertyType": "msg",
+    "rules": [
+      {
+        "t": "neq",
+        "v": "204",
+        "vt": "num"
+      }
+    ],
+    "checkall": "true",
+    "repair": false,
+    "outputs": 1,
+    "x": 960,
+    "y": 100,
+    "wires": [
+      [
+        "error"
+      ]
+    ]
+  },
+  {
+    "id": "error",
+    "type": "debug",
+    "z": "monitoreo",
+    "name": "Error de InfluxDB",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 1130,
+    "y": 100,
+    "wires": []
+  },
+  {
+    "id": "alertar",
+    "type": "function",
+    "z": "monitoreo",
+    "name": "Alertas nuevas",
+    "func": "// Avisa solo cuando el nivel cambia, para no repetir la misma alerta.\nconst previo = context.get(\"previo\") || {};\nconst nuevas = msg.payload.filter((p) => p.nivel !== \"normal\" && p.nivel !== previo[p.id]);\nmsg.payload.forEach((p) => { previo[p.id] = p.nivel; });\ncontext.set(\"previo\", previo);\nreturn [nuevas.map((p) => ({ payload: \"Puente \" + p.id + \": temperatura \" + p.nivel + \" (\" + p.temperatura + \" °C)\" }))];",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 530,
+    "y": 160,
+    "wires": [
+      [
+        "alerta"
+      ]
+    ]
+  },
+  {
+    "id": "alerta",
+    "type": "debug",
+    "z": "monitoreo",
+    "name": "Alerta preventiva",
+    "active": true,
+    "tosidebar": true,
+    "console": false,
+    "tostatus": false,
+    "complete": "payload",
+    "targetType": "msg",
+    "x": 750,
+    "y": 160,
+    "wires": []
+  },
+  {
+    "id": "api",
+    "type": "http in",
+    "z": "monitoreo",
+    "name": "",
+    "url": "/api/puentes",
+    "method": "get",
+    "upload": false,
+    "swaggerDoc": "",
+    "x": 140,
+    "y": 260,
+    "wires": [
+      [
+        "leer"
+      ]
+    ]
+  },
+  {
+    "id": "leer",
+    "type": "function",
+    "z": "monitoreo",
+    "name": "Último estado",
+    "func": "msg.payload = flow.get(\"puentes\") || [];\nmsg.headers = { \"Access-Control-Allow-Origin\": \"*\" };\nreturn msg;",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 340,
+    "y": 260,
+    "wires": [
+      [
+        "responder"
+      ]
+    ]
+  },
+  {
+    "id": "responder",
+    "type": "http response",
+    "z": "monitoreo",
+    "name": "",
+    "statusCode": "",
+    "headers": {},
+    "x": 510,
+    "y": 260,
+    "wires": []
+  }
+]
